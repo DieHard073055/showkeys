@@ -1,0 +1,62 @@
+name: Sync upstream
+
+on:
+  schedule:
+    # Daily at 03:00 UTC — adjust as desired
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout fork
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Configure git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Fetch upstream
+        run: |
+          git remote add upstream https://github.com/nvzone/showkeys.git
+          git fetch upstream main
+
+      - name: Check for new upstream commits
+        id: check
+        run: |
+          if git merge-base --is-ancestor upstream/main HEAD; then
+            echo "No new upstream commits — nothing to do."
+            echo "sync=no" >> "$GITHUB_OUTPUT"
+          else
+            echo "Upstream has new commits — will sync."
+            echo "sync=yes" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Merge upstream
+        id: merge
+        if: steps.check.outputs.sync == 'yes'
+        continue-on-error: true
+        run: git merge --no-edit upstream/main
+
+      - name: Open issue on conflict
+        if: steps.merge.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh issue create \
+            --title "Conflict syncing upstream nvzone/showkeys" \
+            --body "Automatic sync hit a merge conflict (likely our local fix in \`lua/showkeys/utils.lua\` vs. upstream changes). Manual resolution needed." \
+            --repo "${{ github.repository }}"
+
+      - name: Push
+        if: steps.merge.outcome == 'success'
+        run: git push origin main
